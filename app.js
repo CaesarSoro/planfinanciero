@@ -176,6 +176,7 @@
 
   let transactions = [];
   let categoryFilterText = '';
+  let paymentFilterText = '';
   let categories = JSON.parse(JSON.stringify(DEFAULT_CATEGORIES));
   let paymentMethods = JSON.parse(JSON.stringify(DEFAULT_PAYMENT_OPTIONS));
   let budget = JSON.parse(JSON.stringify(DEFAULT_BUDGET));
@@ -321,6 +322,7 @@
     addTxFab: document.getElementById('addTxFab'),
     backToListBtn: document.getElementById('backToListBtn'),
     categoryFilterInput: document.getElementById('categoryFilterInput'),
+    paymentFilterInput: document.getElementById('paymentFilterInput'),
     msiCard: document.getElementById('msiCard'),
     msiPanel: document.getElementById('msiPanel'),
     msiToggle: document.getElementById('msiToggle'),
@@ -3065,12 +3067,17 @@
       const catOptions = [...new Set(transactions.map(t=>t.category))].sort();
       els.categoryFilterInput.innerHTML = '<option value="">Todas las categorías</option>' +
         catOptions.map(c=>`<option value="${escapeHtml(c)}" ${c===catFilter?'selected':''}>${escapeHtml(c)}</option>`).join('');
+      const payFilter = paymentFilterText;
+      const payOptions = [...new Set(transactions.map(t=> t.paymentMethod || 'Efectivo'))].sort();
+      els.paymentFilterInput.innerHTML = '<option value="">Todas las formas de pago</option>' +
+        payOptions.map(c=>`<option value="${escapeHtml(c)}" ${c===payFilter?'selected':''}>${escapeHtml(c)}</option>`).join('');
       const sorted = transactions
-        .filter(t=> !t.linkedPago && isInPeriod(t.date) && (!catFilter || t.category === catFilter))
+        .filter(t=> !t.linkedPago && isInPeriod(t.date) && (!catFilter || t.category === catFilter) && (!payFilter || (t.paymentMethod || 'Efectivo') === payFilter))
         .sort((a,b)=> b.date.localeCompare(a.date) || b.id - a.id);
       if(sorted.length === 0){
-        els.ledgerList.innerHTML = catFilter
-          ? `<p class="ledger-empty">Sin movimientos de "${escapeHtml(categoryFilterText)}" en este periodo.</p>`
+        const emptyLabel = [catFilter, payFilter].filter(Boolean).join(' · ');
+        els.ledgerList.innerHTML = emptyLabel
+          ? `<p class="ledger-empty">Sin movimientos de "${escapeHtml(emptyLabel)}" en este periodo.</p>`
           : '<p class="ledger-empty">Sin movimientos en este periodo.</p>';
         return;
       }
@@ -3097,7 +3104,20 @@
       }
 
       let prevDate = null;
-      els.ledgerList.innerHTML = `<div class="ledger-list">` + sorted.map(t=>{
+      // Con un filtro activo, resumen del total filtrado (gastos sin MSI y pagos, solo pesos).
+      let filterSummaryHtml = '';
+      if(catFilter || payFilter){
+        const mxn = sorted.filter(t=> (t.moneda || 'MXN') === 'MXN');
+        const gastos = mxn.filter(t=> t.type === 'gasto' && !t.isMsi).reduce((a,t)=> a + t.amount, 0);
+        const pagos = mxn.filter(t=> t.type === 'pago').reduce((a,t)=> a + t.amount, 0);
+        const msiN = sorted.filter(t=> t.isMsi).length;
+        filterSummaryHtml = `<div class="ledger-filter-summary"><span>${sorted.length} movimiento${sorted.length === 1 ? '' : 's'}</span>`
+          + `<span>Gastos <strong>${fmt.format(gastos)}</strong></span>`
+          + (pagos > 0 ? `<span>Pagos <strong>${fmt.format(pagos)}</strong></span>` : '')
+          + (msiN > 0 ? `<span class="muted">${msiN} MSI no incluido${msiN === 1 ? '' : 's'}</span>` : '')
+          + `</div>`;
+      }
+      els.ledgerList.innerHTML = filterSummaryHtml + `<div class="ledger-list">` + sorted.map(t=>{
         let sign, desc, catLabel;
         if(t.type === 'pago'){
           sign = '';
@@ -3402,6 +3422,10 @@
   document.addEventListener('keydown', (e)=>{ if(e.key === 'Escape' && periodModalEl.classList.contains('open')) closePeriodModal(); });
   els.categoryFilterInput.addEventListener('change', ()=>{
     categoryFilterText = els.categoryFilterInput.value;
+    render();
+  });
+  els.paymentFilterInput.addEventListener('change', ()=>{
+    paymentFilterText = els.paymentFilterInput.value;
     render();
   });
   els.periodToggle.addEventListener('click', (e)=>{
