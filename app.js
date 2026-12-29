@@ -2902,7 +2902,7 @@
       const ref = periodReferenceDate();
       const plans = transactions.filter(t=>t.isMsi && msiIsActiveInPeriod(t) && String(t.paymentMethod || '').startsWith('Crédito'));
       const cards = {};
-      const get = (n)=> cards[n] || (cards[n] = { periodo:0, msiMes:0, msiQuedan:0, saldo:0, hasBal:false });
+      const get = (n)=> cards[n] || (cards[n] = { periodo:0, msiMes:0, msiQuedan:0, msiHoy:0, saldo:0, hasBal:false });
       transactions.forEach(t=>{
         if(t.type !== 'gasto' || !String(t.paymentMethod || '').startsWith('Crédito')) return;
         let amt;
@@ -2916,6 +2916,12 @@
         if(!info.finished) c.msiMes += info.monthlyPayment;
         c.msiQuedan += info.remaining;
       });
+      // MSI que todavía falta cobrar A HOY (sin importar el periodo que estés viendo):
+      // es lo que el banco ya suma a tu deuda aunque la cuota aún no se facture.
+      transactions.filter(t=>t.isMsi && String(t.paymentMethod || '').startsWith('Crédito')).forEach(t=>{
+        const info = msiInfo(t);
+        if(!info.finished) get(t.paymentMethod).msiHoy += info.remaining;
+      });
       const balances = computeCardBalances();
       Object.entries(balances).forEach(([n, b])=>{ const c = get(n); c.saldo = b.saldo; c.hasBal = true; });
       const names = Object.keys(cards).sort((a,b)=> cards[b].saldo - cards[a].saldo || cards[b].periodo - cards[a].periodo);
@@ -2925,11 +2931,13 @@
       }
       const hasPagos = transactions.some(t=>t.type === 'pago');
       const debt = names.reduce((s,n)=> s + Math.max(0, cards[n].saldo), 0);
+      const debtConMsi = names.reduce((s,n)=> s + Math.max(0, cards[n].saldo + cards[n].msiHoy), 0);
       const per = periodMode === 'todo' ? 'todo el historial' : periodLabel();
       let html = `<div class="r-hero">
         <div class="r-hero-lbl">Debes en tarjetas hoy <span class="scope-tag">acumulado</span></div>
         <div class="r-hero-val">${fmt0.format(debt)}</div>
         <div class="r-hero-sub">${hasPagos ? 'Cargos menos los pagos que registraste.' : 'Suma todos tus cargos. Registra los pagos que ya hiciste para que sea real.'}</div>
+        ${debtConMsi - debt > 0.5 ? `<div class="r-hero-sub">Con MSI pendientes (como lo ve el banco): <strong>${fmt0.format(debtConMsi)}</strong></div>` : ''}
       </div>`;
       html += names.map(n=>{
         const c = cards[n];
@@ -2939,8 +2947,15 @@
         const lbl = fav ? '' : (owe ? 'Debes hoy' : 'Sin deuda');
         const meta = [`Cargos de ${escapeHtml(per)}: ${fmt0.format(c.periodo)}`];
         if(c.msiMes > 0) meta.push(`MSI: ${fmt0.format(c.msiMes)}/mes (quedan ${fmt0.format(c.msiQuedan)})`);
+        const totalConMsi = c.saldo + c.msiHoy;
+        const totalsHtml = c.msiHoy > 0.5 ? `<div class="tcard-totals">
+            <div class="tt-row tt-main"><span>Total general con MSI</span><b>${totalConMsi < -0.5 ? 'A favor ' + fmt0.format(-totalConMsi) : fmt0.format(Math.max(0, totalConMsi))}</b></div>
+            <div class="tt-row"><span>Debes hoy</span><b>${fav ? 'A favor ' + fmt0.format(-c.saldo) : fmt0.format(Math.max(0, c.saldo))}</b></div>
+            <div class="tt-row"><span>MSI pendientes</span><b>${fmt0.format(c.msiHoy)}</b></div>
+          </div>` : '';
         return `<div class="tcard">
           <div class="tcard-top"><span class="tcard-name">${escapeHtml(n)}</span><span class="tcard-amt">${lbl ? `<span class="tcard-lbl">${lbl}</span>` : ''}${big}</span></div>
+          ${totalsHtml}
           <div class="tcard-meta">${meta.map(m=>`<span>${m}</span>`).join('')}</div>
           <div class="tcard-cut">
             <label><span>Corte</span>
